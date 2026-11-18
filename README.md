@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  DMA-based memory analysis framework with MCP support for AI-assisted reverse engineering.
+  Reverse-engineer live memory by talking to Claude — DMA-powered, invisible to the target.
 </p>
 
 <p align="center">
@@ -15,7 +15,9 @@
 
 ---
 
-Orpheus reads process memory through FPGA-based DMA hardware, completely invisible to the target system. It pairs a C++ analysis engine with a modern desktop UI and exposes 50+ tools through the Model Context Protocol, letting AI assistants like Claude perform reverse engineering tasks directly.
+Orpheus turns reverse engineering into a conversation. Point your AI assistant at a target and ask in plain English — *"find the player's health,"* *"what class is this object,"* *"make a signature for this function"* — and Claude drives Orpheus's 50+ tools to do it. Under the hood: a C++ analysis engine reading process memory through FPGA-based DMA hardware, **completely invisible to the target**, exposed to Claude Desktop / Claude Code / Cursor over the Model Context Protocol.
+
+**Start here:** open the [workflow cookbook](docs/WORKFLOWS.md), or just tell your AI client *"call `getting_started`, then help me reverse this."*
 
 ## Features
 

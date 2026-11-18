@@ -188,6 +188,14 @@ function makeHttpRequest(method, path, body = null) {
 
 const MCP_TOOLS = [
   {
+    name: 'getting_started',
+    description: 'START HERE. Returns the Orpheus reverse-engineering workflow: how to orient, locate an address (snapshot+diff for values that change, scan_pattern for static patterns, find_xrefs for the code behind a value), understand it (disassemble/decompile/RTTI), verify, and optionally act. Call this FIRST whenever asked to reverse-engineer, find a value, or analyze a process, so you drive the 50+ tools in the right order. No arguments; works even before connecting.',
+    inputSchema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
     name: 'dma_status',
     description: 'Check whether Orpheus is connected to the DMA device. Returns connected, connecting, device_type, and the last connection error if any. Call this first if other tools fail with "DMA not connected".',
     inputSchema: {
@@ -1448,6 +1456,7 @@ const MCP_TOOLS = [
  * Map MCP tool names to HTTP endpoints
  */
 const TOOL_ENDPOINT_MAP = {
+  'getting_started': { method: 'GET', path: '/tools/getting_started' },
   'dma_status': { method: 'GET', path: '/tools/dma_status' },
   'connect_dma': { method: 'POST', path: '/tools/connect_dma' }, // handled by connectDmaAndWait
   'disconnect_dma': { method: 'POST', path: '/tools/disconnect_dma' },

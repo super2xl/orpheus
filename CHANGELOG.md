@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`getting_started` MCP tool** — hands the AI client the full reverse-engineering workflow (orient → locate → understand → verify → act) so it drives the 50+ tools in the right order from the first prompt. Works before a DMA connection. Listed first in the tool set.
+- **Workflow cookbook (`docs/WORKFLOWS.md`)** — end-to-end recipes (find a changing value, find the code behind it, recover a C++ object with RTTI, make a signature, test with the emulator) that show the Claude-driven workflow in plain English. README now leads with that workflow and links the cookbook.
 - **Scenario journey 6 (resilience):** processes with no modules, an exited pid across every per-process tool, and a DMA disconnect during a running 512 MB async scan followed by reconnect.
 - **`tests/scenarios/soak.mjs`:** holds one DMA session open for hours and samples modules, regions and the MZ header every minute, to catch the long-session stale state.
 

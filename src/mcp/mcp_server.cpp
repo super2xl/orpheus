@@ -465,6 +465,50 @@ void MCPServer::SetupRoutes() {
         res.set_content(response.dump(), "application/json");
     });
 
+    // Getting started: orient an AI client on the Orpheus reverse-engineering
+    // workflow. Works with or without a DMA connection so it can be called first.
+    server->Get("/tools/getting_started", [this](const httplib::Request&, httplib::Response& res) {
+        auto* dma = core_->GetDMA();
+        bool connected = dma && dma->IsConnected();
+        static const char* kGuide = R"GUIDE(# Orpheus — reverse-engineer a target with these tools
+
+Orpheus reads a target's memory (live via DMA, or a memory dump) and exposes analysis
+tools over MCP. You, the AI assistant, drive them. Follow this golden path:
+
+1. ORIENT — `dma_status` (connected?). If not, `connect_dma`. Then `get_processes` to
+   find the target pid, and `get_modules(pid)` for its modules and base addresses.
+2. LOCATE — find the address you care about:
+   - Value that changes (health, ammo, score): `memory_snapshot` → let it change →
+     `memory_snapshot` again → `memory_diff` to see which addresses moved. Repeat to narrow.
+   - Code/data pattern: `scan_pattern` (IDA-style, wildcards) or `scan_strings` for nearby
+     text, then `find_xrefs` to reach the code that uses it.
+   - Pointer to it: `resolve_pointer` (base + offsets); `evaluate_expression` understands
+     `module.dll+0x1234`, `[[base]+0x10]+0x20`.
+3. UNDERSTAND — at a code address: `disassemble` for instructions, `decompile` (Ghidra) for
+   pseudocode, `build_cfg` for control flow. `recover_functions` / `get_function_at` /
+   `find_function_bounds` for boundaries. C++ objects: `rtti_scan` / `rtti_parse_vtable`
+   recover class names and vtables.
+4. VERIFY — `read_memory` to confirm a value/pointer; `emu_create` + `emu_run` to execute a
+   function in isolation without touching the target. `bookmark_*` to save what you've found.
+5. ACT (optional, needs Write permission) — `write_memory` (type-aware) to change a value;
+   `generate_signature` to make a pattern that survives target updates.
+
+Rules of thumb:
+- Static value → `scan_pattern`. Dynamic value → snapshot + `memory_diff`. Code behind a
+  value → `find_xrefs`. Object layout → `rtti_*`.
+- Prefer signatures over absolute addresses so findings survive an update.
+- Re-read fresh; targets move. If every per-process tool errors, the session is stale:
+  `disconnect_dma` then `connect_dma`.
+- Read/scan/analyze are enabled by default; write and emulation are toggled in Settings.)GUIDE";
+        json response;
+        response["guide"] = kGuide;
+        response["dma_connected"] = connected;
+        response["suggested_next"] = connected
+            ? "Call get_processes to find your target, then get_modules(pid)."
+            : "Call connect_dma to attach to the device (or load a memory dump), then get_processes.";
+        res.set_content(response.dump(), "application/json");
+    });
+
     // Core tool endpoints (no permission check)
     ROUTE_GET("/tools/processes", HandleGetProcesses);
     ROUTE_POST("/tools/modules", HandleGetModules);
