@@ -115,6 +115,9 @@ What Claude does:
 Orpheus reads **full physical memory dumps** too (raw, DumpIt, VMware `.vmem`, crash dumps —
 not user-mode process minidumps). Every workflow above works the same, minus live writes.
 
+- **Fastest — Try Demo:** click **Try a demo — no hardware** in the sidebar. Orpheus downloads a
+  real Windows 10 x64 memory image, verifies it, unzips it, and connects — a one-time ~1.7 GB
+  fetch (cached after), then you're reversing real memory with zero hardware.
 - **Desktop app:** paste the dump's path into **Load memory dump** in the sidebar.
 - **From your AI client:** call `connect_dma` with the path as the device, e.g.
   `connect_dma({ "device_type": "C:/captures/target.raw" })`, then `get_processes`.

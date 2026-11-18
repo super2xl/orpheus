@@ -59,6 +59,8 @@ Orpheus turns reverse engineering into a conversation. Point your AI assistant a
 
 Download the latest installer from [Releases](https://github.com/super2xl/orpheus/releases), run it, and launch Orpheus. The application handles DMA initialization — click **Connect DMA** in the sidebar when your hardware is ready.
 
+**No hardware?** Click **Try a demo — no hardware** in the sidebar. Orpheus downloads a real Windows 10 x64 memory image, verifies and unzips it, and connects — so you can start reversing real memory in one click.
+
 ## MCP Setup
 
 Orpheus acts as an MCP server that AI assistants connect to for memory analysis.

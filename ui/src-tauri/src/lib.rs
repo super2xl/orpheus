@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 type OrpheusInitFn = unsafe extern "C" fn() -> i32;
 type OrpheusStartServerFn = unsafe extern "C" fn(port: i32, api_key: *const std::os::raw::c_char) -> i32;
@@ -269,6 +269,209 @@ fn get_bridge_path() -> Result<String, String> {
     }
 }
 
+// ============================================================================
+// Try Demo — download-on-demand sample memory dump
+// ============================================================================
+//
+// A real, no-hardware on-ramp: the app downloads a genuine full-memory image
+// (a public Windows 10 x64 capture), verifies it, unzips it to the app cache,
+// and connects to it like any dump. Progress is polled via `demo_progress`.
+
+const DEMO_NAME: &str = "Windows 10 x64 memory image";
+const DEMO_URL: &str = "https://www.osforensics.com/downloads/WinDump.zip";
+const DEMO_SIZE: u64 = 1_720_761_683;
+// SHA-256 of the downloaded .zip (verified: unzips to WinDump.mem, a Win10 x64
+// image vmm.dll parses — 136 processes). Empty = integrity check skipped.
+const DEMO_SHA256: &str = "fad503f48f04b675b4e9285fbb63387ee4ded2a87a86ec38356bd446988d66f4";
+const DEMO_DESC: &str =
+    "A genuine full-memory capture of a Windows 10 x64 system (OSForensics public sample). \
+     Downloaded, verified, and unzipped locally, then analyzed like any dump — no hardware needed.";
+
+#[derive(Clone, serde::Serialize)]
+struct DemoState {
+    /// idle | downloading | extracting | verifying | done | error
+    phase: &'static str,
+    downloaded: u64,
+    total: u64,
+    message: String,
+    /// Absolute path to the extracted dump once phase == "done".
+    path: String,
+}
+
+impl DemoState {
+    const fn new() -> Self {
+        Self { phase: "idle", downloaded: 0, total: 0, message: String::new(), path: String::new() }
+    }
+}
+
+static DEMO: Mutex<DemoState> = Mutex::new(DemoState::new());
+
+fn demo_set(phase: &'static str, message: impl Into<String>) {
+    if let Ok(mut s) = DEMO.lock() {
+        s.phase = phase;
+        s.message = message.into();
+    }
+}
+
+fn demo_fail(message: impl Into<String>) {
+    if let Ok(mut s) = DEMO.lock() {
+        s.phase = "error";
+        s.message = message.into();
+    }
+}
+
+#[derive(serde::Serialize)]
+struct DemoManifest {
+    name: &'static str,
+    url: &'static str,
+    size: u64,
+    description: &'static str,
+}
+
+/// Tauri command: static info about the demo image, for the confirm dialog.
+#[tauri::command]
+fn get_demo_manifest() -> DemoManifest {
+    DemoManifest { name: DEMO_NAME, url: DEMO_URL, size: DEMO_SIZE, description: DEMO_DESC }
+}
+
+/// Tauri command: current download/extract progress snapshot.
+#[tauri::command]
+fn demo_progress() -> DemoState {
+    DEMO.lock().map(|s| s.clone()).unwrap_or_else(|_| DemoState::new())
+}
+
+/// Tauri command: start (or resume) fetching the demo dump. Returns immediately;
+/// the work runs on a background thread and is tracked via `demo_progress`.
+#[tauri::command]
+fn download_demo(app: tauri::AppHandle) -> Result<(), String> {
+    {
+        let mut s = DEMO.lock().map_err(|_| "state lock poisoned".to_string())?;
+        // Already in flight — don't start a second download.
+        if matches!(s.phase, "downloading" | "extracting" | "verifying") {
+            return Ok(());
+        }
+        *s = DemoState { phase: "downloading", downloaded: 0, total: DEMO_SIZE, message: "Starting…".into(), path: String::new() };
+    }
+
+    use tauri::Manager;
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("demo");
+
+    std::thread::spawn(move || {
+        if let Err(e) = run_demo_download(&cache_dir) {
+            demo_fail(e);
+        }
+    });
+
+    Ok(())
+}
+
+fn run_demo_download(cache_dir: &std::path::Path) -> Result<(), String> {
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use sha2::{Digest, Sha256};
+
+    std::fs::create_dir_all(cache_dir).map_err(|e| format!("cache dir: {e}"))?;
+
+    // Fast path: a previously extracted dump is still on disk.
+    let marker = cache_dir.join("demo-dump.txt");
+    if let Ok(prev) = std::fs::read_to_string(&marker) {
+        let prev = prev.trim();
+        if !prev.is_empty() && std::path::Path::new(prev).exists() {
+            if let Ok(mut s) = DEMO.lock() {
+                *s = DemoState { phase: "done", downloaded: DEMO_SIZE, total: DEMO_SIZE, message: "Ready".into(), path: prev.to_string() };
+            }
+            return Ok(());
+        }
+    }
+
+    // 1) Download the zip, hashing as we stream.
+    let zip_path = cache_dir.join("download.zip");
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("Orpheus-Demo/1.0")
+        .build()
+        .map_err(|e| format!("http client: {e}"))?;
+    let mut resp = client
+        .get(DEMO_URL)
+        .send()
+        .map_err(|e| format!("request failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("download failed: HTTP {}", resp.status().as_u16()));
+    }
+    let total = resp.content_length().unwrap_or(DEMO_SIZE);
+    if let Ok(mut s) = DEMO.lock() {
+        s.total = total;
+        s.message = "Downloading…".into();
+    }
+
+    let mut file = File::create(&zip_path).map_err(|e| format!("create zip: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    let mut downloaded: u64 = 0;
+    loop {
+        let n = resp.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        file.write_all(&buf[..n]).map_err(|e| format!("write: {e}"))?;
+        downloaded += n as u64;
+        if let Ok(mut s) = DEMO.lock() {
+            s.downloaded = downloaded;
+        }
+    }
+    file.flush().ok();
+    drop(file);
+
+    // 2) Verify integrity.
+    demo_set("verifying", "Verifying…");
+    let digest = hasher.finalize();
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    if !DEMO_SHA256.is_empty() && !hex.eq_ignore_ascii_case(DEMO_SHA256) {
+        let _ = std::fs::remove_file(&zip_path);
+        return Err("integrity check failed — the download was corrupted. Please try again.".into());
+    }
+
+    // 3) Extract the largest file in the archive (the raw memory image).
+    demo_set("extracting", "Extracting…");
+    let zf = File::open(&zip_path).map_err(|e| format!("open zip: {e}"))?;
+    let mut archive = zip::ZipArchive::new(zf).map_err(|e| format!("bad zip: {e}"))?;
+    let mut best: Option<(usize, u64, String)> = None;
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
+        if entry.is_file() && best.as_ref().map_or(true, |b| entry.size() > b.1) {
+            let fname = std::path::Path::new(entry.name())
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "demo.raw".to_string());
+            best = Some((i, entry.size(), fname));
+        }
+    }
+    let (idx, _, fname) = best.ok_or_else(|| "archive is empty".to_string())?;
+    let extract_dir = cache_dir.join("extract");
+    std::fs::create_dir_all(&extract_dir).map_err(|e| format!("extract dir: {e}"))?;
+    let out_path = extract_dir.join(&fname);
+    {
+        let mut entry = archive.by_index(idx).map_err(|e| format!("zip entry: {e}"))?;
+        let mut out = File::create(&out_path).map_err(|e| format!("create dump: {e}"))?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| format!("extract: {e}"))?;
+    }
+
+    // Free the 1.7 GB zip now that the image is on disk.
+    let _ = std::fs::remove_file(&zip_path);
+
+    let out_str = out_path.to_string_lossy().into_owned();
+    let _ = std::fs::write(&marker, &out_str);
+
+    if let Ok(mut s) = DEMO.lock() {
+        *s = DemoState { phase: "done", downloaded: total, total, message: "Ready".into(), path: out_str };
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_backend();
@@ -277,7 +480,7 @@ pub fn run() {
     let _guard = ShutdownGuard;
 
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_api_key, detect_mcp_clients, install_mcp_config, get_bridge_path])
+        .invoke_handler(tauri::generate_handler![get_api_key, detect_mcp_clients, install_mcp_config, get_bridge_path, get_demo_manifest, download_demo, demo_progress])
         .build(tauri::generate_context!())
         .expect("error building tauri application");
 

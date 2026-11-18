@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useConnection } from '../hooks/useConnection';
 import { useDma } from '../hooks/useDma';
@@ -93,12 +93,70 @@ function saveCategoryState(state: Record<string, boolean>) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
+const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<T>(cmd, args);
+}
+
+interface DemoManifest { name: string; url: string; size: number; description: string; }
+interface DemoProgress { phase: string; downloaded: number; total: number; message: string; path: string; }
+
+function fmtGB(bytes: number): string {
+  return `${(bytes / 1e9).toFixed(1)} GB`;
+}
+
 function Layout({ activePanel, onNavigate, dark, onToggleTheme, children }: LayoutProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [dumpPath, setDumpPath] = useState('');
   const { connected, health } = useConnection();
   const dma = useDma();
   const config = orpheus.getConfig();
+
+  // Try Demo (download-on-demand sample dump) — desktop app only
+  const [demoManifest, setDemoManifest] = useState<DemoManifest | null>(null);
+  const [demoConfirm, setDemoConfirm] = useState(false);
+  const [demo, setDemo] = useState<DemoProgress | null>(null);
+  const demoPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const demoActive = demo !== null && ['downloading', 'verifying', 'extracting'].includes(demo.phase);
+
+  const stopDemoPoll = useCallback(() => {
+    if (demoPollRef.current) { clearInterval(demoPollRef.current); demoPollRef.current = null; }
+  }, []);
+
+  useEffect(() => () => stopDemoPoll(), [stopDemoPoll]);
+
+  const openDemo = useCallback(async () => {
+    try {
+      if (!demoManifest) setDemoManifest(await tauriInvoke<DemoManifest>('get_demo_manifest'));
+      setDemoConfirm(true);
+    } catch { /* not available */ }
+  }, [demoManifest]);
+
+  const startDemo = useCallback(async () => {
+    setDemoConfirm(false);
+    setDemo({ phase: 'downloading', downloaded: 0, total: demoManifest?.size ?? 0, message: 'Starting…', path: '' });
+    try {
+      await tauriInvoke('download_demo');
+    } catch (e: any) {
+      setDemo({ phase: 'error', downloaded: 0, total: 0, message: String(e?.message || e), path: '' });
+      return;
+    }
+    stopDemoPoll();
+    demoPollRef.current = setInterval(async () => {
+      try {
+        const p = await tauriInvoke<DemoProgress>('demo_progress');
+        setDemo(p);
+        if (p.phase === 'done') {
+          stopDemoPoll();
+          if (p.path) dma.connect(p.path);
+        } else if (p.phase === 'error') {
+          stopDemoPoll();
+        }
+      } catch { /* keep polling */ }
+    }, 600);
+  }, [demoManifest, dma, stopDemoPoll]);
 
   // Initialize open state from localStorage, falling back to defaultOpen
   const [openCategories, setOpenCategories] = useState<Record<string, boolean>>(() => {
@@ -418,6 +476,85 @@ function Layout({ activePanel, onNavigate, dark, onToggleTheme, children }: Layo
                     <p className="text-[10px] px-0.5" style={{ color: 'var(--text-muted)', lineHeight: 1.3 }}>
                       Full physical dump (DumpIt / .vmem / crash) &mdash; no hardware needed.
                     </p>
+
+                    {isTauri && !demoConfirm && !demoActive && demo?.phase !== 'done' && demo?.phase !== 'error' && (
+                      <button
+                        onClick={openDemo}
+                        disabled={dma.loading}
+                        className="w-full h-8 rounded-lg text-xs cursor-pointer outline-none mt-0.5"
+                        style={{ background: 'transparent', color: 'var(--text-secondary)', border: '1px dashed var(--border)', opacity: dma.loading ? 0.5 : 1 }}
+                        title="Download a real sample memory image and analyze it — no hardware"
+                      >
+                        {'▶'} Try a demo &mdash; no hardware
+                      </button>
+                    )}
+
+                    {demoConfirm && demoManifest && (
+                      <div className="rounded-lg p-2 mt-1 flex flex-col gap-1.5" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
+                        <span className="text-xs font-medium" style={{ color: 'var(--text)' }}>{demoManifest.name}</span>
+                        <span className="text-[10px]" style={{ color: 'var(--text-muted)', lineHeight: 1.35 }}>{demoManifest.description}</span>
+                        <span className="text-[10px] font-mono" style={{ color: 'var(--text-secondary)' }}>{fmtGB(demoManifest.size)} download</span>
+                        <div className="flex gap-1 mt-0.5">
+                          <button
+                            onClick={startDemo}
+                            className="flex-1 h-7 rounded-md text-xs cursor-pointer border-none outline-none"
+                            style={{ background: 'var(--text)', color: 'var(--bg)', fontWeight: 500 }}
+                          >
+                            Download &amp; run
+                          </button>
+                          <button
+                            onClick={() => setDemoConfirm(false)}
+                            className="h-7 px-2 rounded-md text-xs cursor-pointer outline-none"
+                            style={{ background: 'transparent', color: 'var(--text-muted)', border: '1px solid var(--border)' }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {demo && demo.phase !== 'done' && (demoActive || demo.phase === 'error') && (
+                      <div className="rounded-lg p-2 mt-1 flex flex-col gap-1" style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}>
+                        {demo.phase === 'error' ? (
+                          <>
+                            <span className="text-[11px]" style={{ color: 'var(--text)' }}>Demo failed</span>
+                            <span className="text-[10px]" style={{ color: 'var(--text-muted)', lineHeight: 1.3 }}>{demo.message}</span>
+                            <button
+                              onClick={() => setDemo(null)}
+                              className="h-7 rounded-md text-xs mt-0.5 cursor-pointer outline-none"
+                              style={{ background: 'transparent', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
+                            >
+                              Dismiss
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] capitalize" style={{ color: 'var(--text-secondary)' }}>{demo.phase}&hellip;</span>
+                              {demo.phase === 'downloading' && demo.total > 0 && (
+                                <span className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
+                                  {Math.floor((demo.downloaded / demo.total) * 100)}%
+                                </span>
+                              )}
+                            </div>
+                            <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--border)' }}>
+                              <div
+                                className="h-full rounded-full"
+                                style={{
+                                  width: demo.phase === 'downloading' && demo.total > 0 ? `${(demo.downloaded / demo.total) * 100}%` : '100%',
+                                  background: 'var(--text)',
+                                  opacity: demo.phase === 'downloading' ? 1 : 0.5,
+                                  transition: 'width 0.3s ease',
+                                }}
+                              />
+                            </div>
+                            <span className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
+                              {demo.phase === 'downloading' && demo.total > 0 ? `${fmtGB(demo.downloaded)} / ${fmtGB(demo.total)}` : demo.message}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </>
