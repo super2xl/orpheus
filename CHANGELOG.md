@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Memory-dump input (no hardware required).** Orpheus can now analyze a full physical memory dump (raw / DumpIt / VMware `.vmem` / crash dump) in place of a live DMA device — the engine already spoke LeechCore, this exposes it. Desktop: a **Load memory dump** control in the sidebar; AI clients: pass the dump path as `connect_dma`'s `device_type`. Opens Orpheus to CTF, DFIR and malware-triage users and gives everyone a no-hardware way to try it. Connection errors are no longer FPGA-specific.
 - **`getting_started` MCP tool** — hands the AI client the full reverse-engineering workflow (orient → locate → understand → verify → act) so it drives the 50+ tools in the right order from the first prompt. Works before a DMA connection. Listed first in the tool set.
 - **Workflow cookbook (`docs/WORKFLOWS.md`)** — end-to-end recipes (find a changing value, find the code behind it, recover a C++ object with RTTI, make a signature, test with the emulator) that show the Claude-driven workflow in plain English. README now leads with that workflow and links the cookbook.
 - **Scenario journey 6 (resilience):** processes with no modules, an exited pid across every per-process tool, and a DMA disconnect during a running 512 MB async scan followed by reconnect.

@@ -407,7 +407,9 @@ void MCPServer::SetupRoutes() {
                 // Get specific error from DMA interface if available
                 std::string error_msg = dma_ptr->GetLastError();
                 if (error_msg.empty()) {
-                    error_msg = "Failed to connect — check FPGA hardware and USB connection";
+                    error_msg = (device_type == "fpga")
+                        ? "Failed to connect — check FPGA hardware and USB connection"
+                        : "Failed to open '" + device_type + "' — check the path and that it is a full physical memory dump (raw/DumpIt/.vmem/crash), not a process minidump";
                 }
                 LOG_WARN("DMA connection failed ({}): {}", device_type, error_msg);
                 std::lock_guard<std::mutex> lock(dma_error_mutex_);

@@ -48,7 +48,7 @@ export function DmaProvider({ children }: { children: React.ReactNode }) {
         if (loading) {
           setLoading(false);
           // Use server-provided error message if available (from DMA interface)
-          setError(status.error || 'Connection failed — check FPGA hardware');
+          setError(status.error || 'Connection failed — check the DMA hardware or the dump path');
           if (connectTimeoutRef.current) { clearTimeout(connectTimeoutRef.current); connectTimeoutRef.current = null; }
         } else if (status.error) {
           // Even if we weren't loading, surface the error (e.g., page loaded after a failed attempt)
@@ -77,7 +77,7 @@ export function DmaProvider({ children }: { children: React.ReactNode }) {
     if (connectTimeoutRef.current) clearTimeout(connectTimeoutRef.current);
     connectTimeoutRef.current = setTimeout(() => {
       setLoading((prev) => {
-        if (prev) setError('Connection timed out — check FPGA hardware');
+        if (prev) setError('Connection timed out — check the DMA hardware or the dump path');
         return false;
       });
     }, 60000);

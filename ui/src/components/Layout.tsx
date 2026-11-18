@@ -95,6 +95,7 @@ function saveCategoryState(state: Record<string, boolean>) {
 
 function Layout({ activePanel, onNavigate, dark, onToggleTheme, children }: LayoutProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [dumpPath, setDumpPath] = useState('');
   const { connected, health } = useConnection();
   const dma = useDma();
   const config = orpheus.getConfig();
@@ -393,6 +394,31 @@ function Layout({ activePanel, onNavigate, dark, onToggleTheme, children }: Layo
                 </button>
                 {dma.error && !dma.loading && !collapsed && (
                   <p className="text-[11px] px-3 mt-1" style={{ color: 'var(--text-muted)', lineHeight: '1.3' }}>{dma.error}</p>
+                )}
+                {!collapsed && (
+                  <div className="mt-2 flex flex-col gap-1">
+                    <input
+                      value={dumpPath}
+                      onChange={(e) => setDumpPath(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && dumpPath.trim()) dma.connect(dumpPath.trim()); }}
+                      placeholder={'…or paste a memory dump path'}
+                      spellCheck={false}
+                      disabled={dma.loading}
+                      className="w-full h-8 px-2 rounded-lg text-xs outline-none"
+                      style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border)' }}
+                    />
+                    <button
+                      onClick={() => dumpPath.trim() && dma.connect(dumpPath.trim())}
+                      disabled={dma.loading || !dumpPath.trim()}
+                      className="w-full h-8 rounded-lg text-xs cursor-pointer outline-none"
+                      style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border)', opacity: (dma.loading || !dumpPath.trim()) ? 0.5 : 1 }}
+                    >
+                      Load memory dump
+                    </button>
+                    <p className="text-[10px] px-0.5" style={{ color: 'var(--text-muted)', lineHeight: 1.3 }}>
+                      Full physical dump (DumpIt / .vmem / crash) &mdash; no hardware needed.
+                    </p>
+                  </div>
                 )}
               </>
             )}

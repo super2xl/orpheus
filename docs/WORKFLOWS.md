@@ -110,5 +110,13 @@ What Claude does:
 
 ---
 
-*No DMA hardware yet? Orpheus's engine is built on LeechCore, which can also read memory
-dump files — opening Orpheus to dumps (crash dumps, VM snapshots, CTF images) is on the roadmap.*
+## No DMA hardware? Analyze a memory dump
+
+Orpheus reads **full physical memory dumps** too (raw, DumpIt, VMware `.vmem`, crash dumps —
+not user-mode process minidumps). Every workflow above works the same, minus live writes.
+
+- **Desktop app:** paste the dump's path into **Load memory dump** in the sidebar.
+- **From your AI client:** call `connect_dma` with the path as the device, e.g.
+  `connect_dma({ "device_type": "C:/captures/target.raw" })`, then `get_processes`.
+
+Great for CTF memory images, malware triage, and trying Orpheus before you own a DMA rig.

@@ -15,7 +15,7 @@
 
 ---
 
-Orpheus turns reverse engineering into a conversation. Point your AI assistant at a target and ask in plain English — *"find the player's health,"* *"what class is this object,"* *"make a signature for this function"* — and Claude drives Orpheus's 50+ tools to do it. Under the hood: a C++ analysis engine reading process memory through FPGA-based DMA hardware, **completely invisible to the target**, exposed to Claude Desktop / Claude Code / Cursor over the Model Context Protocol.
+Orpheus turns reverse engineering into a conversation. Point your AI assistant at a target and ask in plain English — *"find the player's health,"* *"what class is this object,"* *"make a signature for this function"* — and Claude drives Orpheus's 50+ tools to do it. Under the hood: a C++ analysis engine that reads memory either **live through FPGA-based DMA hardware** (invisible to the target) or from a **full memory dump** — so you can start with no hardware at all — exposed to Claude Desktop / Claude Code / Cursor over the Model Context Protocol.
 
 **Start here:** open the [workflow cookbook](docs/WORKFLOWS.md), or just tell your AI client *"call `getting_started`, then help me reverse this."*
 
@@ -52,7 +52,7 @@ Orpheus turns reverse engineering into a conversation. Point your AI assistant a
 ## Requirements
 
 - Windows 10/11 (64-bit)
-- DMA hardware (PCILeech-compatible FPGA)
+- DMA hardware (PCILeech-compatible FPGA) for live analysis — **or** a full physical memory dump (raw / DumpIt / VMware `.vmem` / crash dump) to analyze offline, no hardware required
 - [Node.js](https://nodejs.org/) 18+ (for MCP bridge)
 
 ## Install
