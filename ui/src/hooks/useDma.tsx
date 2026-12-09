@@ -31,6 +31,7 @@ export function DmaProvider({ children }: { children: React.ReactNode }) {
   const [deviceType, setDeviceType] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Check DMA status on mount and periodically
   const checkStatus = useCallback(async () => {
@@ -66,8 +67,6 @@ export function DmaProvider({ children }: { children: React.ReactNode }) {
     const interval = setInterval(checkStatus, 3000);
     return () => clearInterval(interval);
   }, [checkStatus]);
-
-  const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const connect = useCallback(async (device: string = 'fpga') => {
     setLoading(true);

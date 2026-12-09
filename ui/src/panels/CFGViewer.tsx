@@ -261,7 +261,7 @@ function CFGViewer({ pendingAddress, onAddressConsumed }: {
   }, [handleGo]);
 
   // Fit graph to viewport when graph changes
-  useMemo(() => {
+  useEffect(() => {
     if (!graph) return;
     const nodes = Object.values(graph.nodes);
     if (nodes.length === 0) return;
