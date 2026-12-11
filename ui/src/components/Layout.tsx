@@ -119,6 +119,7 @@ function Layout({ activePanel, onNavigate, dark, onToggleTheme, children }: Layo
   const [demoConfirm, setDemoConfirm] = useState(false);
   const [demo, setDemo] = useState<DemoProgress | null>(null);
   const demoPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const demoConnectedRef = useRef(false);
   const demoActive = demo !== null && ['downloading', 'verifying', 'extracting'].includes(demo.phase);
 
   const stopDemoPoll = useCallback(() => {
@@ -131,11 +132,15 @@ function Layout({ activePanel, onNavigate, dark, onToggleTheme, children }: Layo
     try {
       if (!demoManifest) setDemoManifest(await tauriInvoke<DemoManifest>('get_demo_manifest'));
       setDemoConfirm(true);
-    } catch { /* not available */ }
+    } catch (e: any) {
+      // Surface the failure instead of a dead, silent button.
+      setDemo({ phase: 'error', downloaded: 0, total: 0, message: 'Could not start the demo: ' + String(e?.message || e), path: '' });
+    }
   }, [demoManifest]);
 
   const startDemo = useCallback(async () => {
     setDemoConfirm(false);
+    demoConnectedRef.current = false;
     setDemo({ phase: 'downloading', downloaded: 0, total: demoManifest?.size ?? 0, message: 'Starting…', path: '' });
     try {
       await tauriInvoke('download_demo');
@@ -144,17 +149,32 @@ function Layout({ activePanel, onNavigate, dark, onToggleTheme, children }: Layo
       return;
     }
     stopDemoPoll();
+    let pollErrors = 0;
     demoPollRef.current = setInterval(async () => {
       try {
         const p = await tauriInvoke<DemoProgress>('demo_progress');
-        setDemo(p);
+        pollErrors = 0;
         if (p.phase === 'done') {
+          // Guard against overlapping ticks both firing connect, then hand off to
+          // the normal DMA connect UI (clearing the demo card) so a connect failure
+          // surfaces via dma.error and the Try-Demo button comes back.
+          if (demoConnectedRef.current) return;
+          demoConnectedRef.current = true;
           stopDemoPoll();
+          setDemo(null);
           if (p.path) dma.connect(p.path);
-        } else if (p.phase === 'error') {
-          stopDemoPoll();
+        } else {
+          setDemo(p);
+          if (p.phase === 'error') stopDemoPoll();
         }
-      } catch { /* keep polling */ }
+      } catch {
+        // Lost contact with the backend — after a few misses, stop and surface it
+        // instead of spinning forever.
+        if (++pollErrors >= 5) {
+          stopDemoPoll();
+          setDemo({ phase: 'error', downloaded: 0, total: 0, message: 'Lost contact with the download — please try again.', path: '' });
+        }
+      }
     }, 600);
   }, [demoManifest, dma, stopDemoPoll]);
 
@@ -533,7 +553,7 @@ function Layout({ activePanel, onNavigate, dark, onToggleTheme, children }: Layo
                               <span className="text-[11px] capitalize" style={{ color: 'var(--text-secondary)' }}>{demo.phase}&hellip;</span>
                               {demo.phase === 'downloading' && demo.total > 0 && (
                                 <span className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
-                                  {Math.floor((demo.downloaded / demo.total) * 100)}%
+                                  {Math.min(100, Math.floor((demo.downloaded / demo.total) * 100))}%
                                 </span>
                               )}
                             </div>
@@ -541,7 +561,7 @@ function Layout({ activePanel, onNavigate, dark, onToggleTheme, children }: Layo
                               <div
                                 className="h-full rounded-full"
                                 style={{
-                                  width: demo.phase === 'downloading' && demo.total > 0 ? `${(demo.downloaded / demo.total) * 100}%` : '100%',
+                                  width: demo.phase === 'downloading' && demo.total > 0 ? `${Math.min(100, (demo.downloaded / demo.total) * 100)}%` : '100%',
                                   background: 'var(--text)',
                                   opacity: demo.phase === 'downloading' ? 1 : 0.5,
                                   transition: 'width 0.3s ease',

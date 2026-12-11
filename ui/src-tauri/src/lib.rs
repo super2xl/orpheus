@@ -306,18 +306,23 @@ impl DemoState {
 
 static DEMO: Mutex<DemoState> = Mutex::new(DemoState::new());
 
+/// Lock the demo state, recovering the guard even if a previous holder panicked.
+/// A poisoned lock must never permanently wedge the feature (it would otherwise
+/// leave `phase` stuck and block every retry).
+fn demo_guard() -> std::sync::MutexGuard<'static, DemoState> {
+    DEMO.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn demo_set(phase: &'static str, message: impl Into<String>) {
-    if let Ok(mut s) = DEMO.lock() {
-        s.phase = phase;
-        s.message = message.into();
-    }
+    let mut s = demo_guard();
+    s.phase = phase;
+    s.message = message.into();
 }
 
 fn demo_fail(message: impl Into<String>) {
-    if let Ok(mut s) = DEMO.lock() {
-        s.phase = "error";
-        s.message = message.into();
-    }
+    let mut s = demo_guard();
+    s.phase = "error";
+    s.message = message.into();
 }
 
 #[derive(serde::Serialize)]
@@ -337,15 +342,16 @@ fn get_demo_manifest() -> DemoManifest {
 /// Tauri command: current download/extract progress snapshot.
 #[tauri::command]
 fn demo_progress() -> DemoState {
-    DEMO.lock().map(|s| s.clone()).unwrap_or_else(|_| DemoState::new())
+    demo_guard().clone()
 }
 
-/// Tauri command: start (or resume) fetching the demo dump. Returns immediately;
-/// the work runs on a background thread and is tracked via `demo_progress`.
+/// Tauri command: start fetching the demo dump. Returns immediately; the work
+/// runs on a background thread and is tracked via `demo_progress`. A restart
+/// re-downloads from the beginning (there is no partial-resume).
 #[tauri::command]
 fn download_demo(app: tauri::AppHandle) -> Result<(), String> {
     {
-        let mut s = DEMO.lock().map_err(|_| "state lock poisoned".to_string())?;
+        let mut s = demo_guard();
         // Already in flight — don't start a second download.
         if matches!(s.phase, "downloading" | "extracting" | "verifying") {
             return Ok(());
@@ -361,8 +367,15 @@ fn download_demo(app: tauri::AppHandle) -> Result<(), String> {
         .join("demo");
 
     std::thread::spawn(move || {
-        if let Err(e) = run_demo_download(&cache_dir) {
-            demo_fail(e);
+        // A panic in the worker would otherwise leave `phase` stuck at
+        // "downloading" and block every retry — turn it into a recoverable error.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_demo_download(&cache_dir)
+        }));
+        match outcome {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => demo_fail(e),
+            Err(_) => demo_fail("the download crashed unexpectedly — please try again".to_string()),
         }
     });
 
@@ -376,22 +389,37 @@ fn run_demo_download(cache_dir: &std::path::Path) -> Result<(), String> {
 
     std::fs::create_dir_all(cache_dir).map_err(|e| format!("cache dir: {e}"))?;
 
-    // Fast path: a previously extracted dump is still on disk.
+    // Fast path: a previously extracted dump is still on disk AND the right size.
+    // The marker stores "<path>\n<byte-len>"; a size mismatch (truncation/corruption
+    // after extraction) falls through to a clean re-download instead of reusing a bad file.
     let marker = cache_dir.join("demo-dump.txt");
-    if let Ok(prev) = std::fs::read_to_string(&marker) {
-        let prev = prev.trim();
-        if !prev.is_empty() && std::path::Path::new(prev).exists() {
-            if let Ok(mut s) = DEMO.lock() {
+    if let Ok(contents) = std::fs::read_to_string(&marker) {
+        let mut lines = contents.lines();
+        let prev = lines.next().unwrap_or("").trim();
+        let want_len: Option<u64> = lines.next().and_then(|l| l.trim().parse().ok());
+        if !prev.is_empty() {
+            let len_ok = match (want_len, std::fs::metadata(prev)) {
+                (Some(want), Ok(m)) => m.len() == want,
+                (None, Ok(_)) => true, // legacy marker without a stored size: accept if present
+                _ => false,
+            };
+            if len_ok {
+                let mut s = demo_guard();
                 *s = DemoState { phase: "done", downloaded: DEMO_SIZE, total: DEMO_SIZE, message: "Ready".into(), path: prev.to_string() };
+                return Ok(());
             }
-            return Ok(());
         }
     }
 
     // 1) Download the zip, hashing as we stream.
     let zip_path = cache_dir.join("download.zip");
+    // Timeouts so a stalled connection or mid-stream hang eventually errors (and
+    // becomes retryable) instead of wedging the worker forever. read_timeout is
+    // per-read inactivity, so a slow-but-progressing download is not killed.
     let client = reqwest::blocking::Client::builder()
         .user_agent("Orpheus-Demo/1.0")
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| format!("http client: {e}"))?;
     let mut resp = client
@@ -401,8 +429,11 @@ fn run_demo_download(cache_dir: &std::path::Path) -> Result<(), String> {
     if !resp.status().is_success() {
         return Err(format!("download failed: HTTP {}", resp.status().as_u16()));
     }
-    let total = resp.content_length().unwrap_or(DEMO_SIZE);
-    if let Ok(mut s) = DEMO.lock() {
+    // Guard against a missing/zero Content-Length (a 0 total would make the UI
+    // progress NaN); fall back to the known size.
+    let total = resp.content_length().filter(|&n| n > 0).unwrap_or(DEMO_SIZE);
+    {
+        let mut s = demo_guard();
         s.total = total;
         s.message = "Downloading…".into();
     }
@@ -419,8 +450,12 @@ fn run_demo_download(cache_dir: &std::path::Path) -> Result<(), String> {
         hasher.update(&buf[..n]);
         file.write_all(&buf[..n]).map_err(|e| format!("write: {e}"))?;
         downloaded += n as u64;
-        if let Ok(mut s) = DEMO.lock() {
+        {
+            let mut s = demo_guard();
             s.downloaded = downloaded;
+            if downloaded > s.total {
+                s.total = downloaded; // keep progress ≤ 100% if Content-Length understated
+            }
         }
     }
     file.flush().ok();
@@ -464,9 +499,13 @@ fn run_demo_download(cache_dir: &std::path::Path) -> Result<(), String> {
     let _ = std::fs::remove_file(&zip_path);
 
     let out_str = out_path.to_string_lossy().into_owned();
-    let _ = std::fs::write(&marker, &out_str);
+    // Record the extracted size alongside the path so the fast path can detect
+    // later truncation/corruption and re-download instead of reusing a bad file.
+    let extracted_len = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+    let _ = std::fs::write(&marker, format!("{out_str}\n{extracted_len}"));
 
-    if let Ok(mut s) = DEMO.lock() {
+    {
+        let mut s = demo_guard();
         *s = DemoState { phase: "done", downloaded: total, total, message: "Ready".into(), path: out_str };
     }
     Ok(())

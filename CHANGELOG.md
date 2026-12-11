@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`get_modules` and `memory_regions` on an exited process returned success with no entries.** They now return "Process not found", like the read and scan tools.
 - **Processes with no modules got a "session may be stale" error.** Memory Compression and similar processes now report 0 modules when their memory regions still read; the stale-session error only appears when neither can be read.
 - **Stale-session recovery now triggers on empty results.** The 0.2.2 refresh-and-retry only ran when a module or memory-region lookup failed outright, but a stale session returns a successful lookup with zero entries. Empty results now trigger the retry too, and refreshes are rate-limited so processes that really have no modules (such as Memory Compression) don't flush the cache on every call.
+- **Try Demo could hang forever on a stalled download.** The download now has connect and read timeouts, so a stalled connection fails cleanly and can be retried instead of freezing the progress bar — which previously also blocked every later attempt until the app was restarted.
+- **A failed connection after the demo finished downloading left no way to retry.** The demo now hands off to the normal connect flow and clears itself, so a connect failure is surfaced and the "Try a demo" button comes back.
+- **"Try a demo" could silently do nothing.** A failure to load the demo details is now reported instead of being swallowed.
+- **Loading a memory dump by a bad path told you to check your FPGA.** Connection failures for a dump path now give dump-specific guidance, and a missing file is reported up front; the FPGA hardware message is used only for the FPGA device.
+- **Demo robustness.** A corrupted or truncated cached demo image is re-downloaded instead of reused, download progress can no longer exceed 100%, and a crash in the download worker no longer wedges the feature.
+- **UI React-hooks correctness.** Removed a `setState`-during-render in the control-flow-graph panel and a hook-ordering issue in the DMA connect/status hook; no behavior change.
 
 ## [0.2.3] - 2026-11-15
 

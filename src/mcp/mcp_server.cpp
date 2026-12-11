@@ -37,6 +37,7 @@
 #include <sstream>
 #include <iomanip>
 #include <fstream>
+#include <filesystem>
 
 using json = nlohmann::json;
 
@@ -356,12 +357,30 @@ void MCPServer::SetupRoutes() {
         json body;
         try { body = json::parse(req.body); } catch (...) { body = json::object(); }
 
-        std::string device_type = body.value("device_type", "fpga");
+        // Accept only a string device_type; a non-string (number/bool) would make
+        // body.value() throw a json type_error. Default to the FPGA device.
+        std::string device_type = "fpga";
+        if (body.contains("device_type") && body["device_type"].is_string()) {
+            device_type = body["device_type"].get<std::string>();
+        }
 
         auto* dma = core_->GetDMA();
         if (!dma) {
             res.set_content(CreateErrorResponse("DMA interface not available"), "application/json");
             return;
+        }
+
+        // A dump path (anything but the FPGA device) that doesn't exist should fail
+        // fast with a clear message, instead of handing a bad path to LeechCore and
+        // surfacing the FPGA-worded hardware error.
+        if (device_type != "fpga") {
+            std::error_code ec;
+            if (!std::filesystem::exists(device_type, ec) || ec) {
+                res.set_content(CreateErrorResponse(
+                    "Memory dump not found: '" + device_type + "'. Pass the full path to a physical memory image (raw / DumpIt / .vmem / crash dump)."),
+                    "application/json");
+                return;
+            }
         }
 
         if (dma->IsConnected()) {
@@ -404,12 +423,17 @@ void MCPServer::SetupRoutes() {
                 std::lock_guard<std::mutex> lock(dma_error_mutex_);
                 dma_last_error_.clear();
             } else {
-                // Get specific error from DMA interface if available
-                std::string error_msg = dma_ptr->GetLastError();
-                if (error_msg.empty()) {
-                    error_msg = (device_type == "fpga")
-                        ? "Failed to connect — check FPGA hardware and USB connection"
-                        : "Failed to open '" + device_type + "' — check the path and that it is a full physical memory dump (raw/DumpIt/.vmem/crash), not a process minidump";
+                // Device-aware failure message. The core's GetLastError() is worded
+                // for FPGA hardware, so for a dump path we lead with dump-specific
+                // guidance rather than telling the user to check their FPGA.
+                std::string error_msg;
+                if (device_type == "fpga") {
+                    error_msg = dma_ptr->GetLastError();
+                    if (error_msg.empty()) {
+                        error_msg = "Failed to connect — check FPGA hardware and USB connection";
+                    }
+                } else {
+                    error_msg = "Failed to open '" + device_type + "' — check that it is a full physical memory dump (raw/DumpIt/.vmem/crash), not a process minidump";
                 }
                 LOG_WARN("DMA connection failed ({}): {}", device_type, error_msg);
                 std::lock_guard<std::mutex> lock(dma_error_mutex_);
