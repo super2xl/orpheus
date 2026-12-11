@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-11
+
 ### Added
 - **Memory-dump input (no hardware required).** Orpheus can now analyze a full physical memory dump (raw / DumpIt / VMware `.vmem` / crash dump) in place of a live DMA device — the engine already spoke LeechCore, this exposes it. Desktop: a **Load memory dump** control in the sidebar; AI clients: pass the dump path as `connect_dma`'s `device_type`. Opens Orpheus to CTF, DFIR and malware-triage users and gives everyone a no-hardware way to try it. Connection errors are no longer FPGA-specific.
 - **Try Demo — one-click sample.** A **Try a demo — no hardware** button in the sidebar downloads a genuine Windows 10 x64 memory image (a public OSForensics sample, ~1.7 GB), verifies its SHA-256, unzips it to the app cache, and connects — so a first-run user with no DMA rig can reverse-engineer real memory immediately. Download runs in the Tauri shell with a progress bar; the image is cached so it's a one-time fetch. Verified end to end against the bundled `vmm.dll` (136 processes enumerated).
